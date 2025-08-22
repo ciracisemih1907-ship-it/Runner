@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Cep Koşucu</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #111;
+      touch-action: manipulation;
+      -webkit-user-select: none;
+      user-select: none;
+      overscroll-behavior: none;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    }
+    #game {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      outline: none;
+      background: linear-gradient(#1e1f33, #0e0f19);
+    }
+    #ui {
+      position: fixed;
+      left: 0; right: 0; top: 0;
+      display: flex;
+      justify-content: space-between;
+      padding: env(safe-area-inset-top) 16px 0 16px;
+      color: #fff;
+      font-weight: 700;
+      text-shadow: 0 2px 8px rgba(0,0,0,.8);
+      pointer-events: none;
+    }
+    .pill {
+      background: rgba(0,0,0,.35);
+      padding: 8px 12px;
+      border-radius: 999px;
+      pointer-events: auto;
+    }
+    #btns {
+      position: fixed; 
+      bottom: calc(16px + env(safe-area-inset-bottom));
+      left: 0; right: 0;
+      display: flex; gap: 12px; justify-content: center;
+      pointer-events: none;
+    }
+    .btn {
+      pointer-events: auto;
+      border: 0;
+      border-radius: 12px;
+      padding: 14px 18px;
+      font-size: 16px;
+      font-weight: 700;
+      background: #fff;
+      color: #111;
+      box-shadow: 0 8px 24px rgba(0,0,0,.4);
+    }
+    .btn:active { transform: translateY(1px); }
+    #center {
+      position: fixed; inset: 0; display: grid; place-items: center;
+      color: #fff; text-align: center; padding: 24px;
+    }
+    #card {
+      background: rgba(0,0,0,.45);
+      border: 1px solid rgba(255,255,255,.15);
+      border-radius: 16px;
+      padding: 20px;
+      max-width: 560px;
+      box-shadow: 0 20px 60px rgba(0,0,0,.6);
+      backdrop-filter: blur(10px);
+    }
+    h1 { margin: 0 0 10px 0; font-size: 28px; }
+    p { margin: 8px 0; line-height: 1.45; }
+    kbd { background: #222; padding: 2px 6px; border-radius: 6px; border: 1px solid #333; }
+    .hide { display: none !important; }
+  </style>
+</head>
+<body>
+  <canvas id="game" tabindex="0" aria-label="Cep Koşucu oyun kanvası"></canvas>
+  <div id="ui">
+    <div class="pill" id="scorePill">Skor: <span id="score">0</span></div>
+    <div class="pill" id="bestPill">Rekor: <span id="best">0</span></div>
+    <button class="pill" id="pauseBtn" aria-label="Duraklat">⏸︎</button>
+  </div>
+
+  <div id="center">
+    <div id="card">
+      <h1>🏃‍♂️ Cep Koşucu</h1>
+      <p>Engellerden kaç, puan topla. Telefon ve tablette dokunarak oynanır.</p>
+      <p><strong>Kontroller:</strong> Dokun / <kbd>Boşluk</kbd> = Zıpla · <kbd>P</kbd> = Duraklat/Devam</p>
+      <button class="btn" id="startBtn">Başla</button>
+    </div>
+  </div>
+
+  <div id="btns">
+    <button class="btn" id="jumpBtn" aria-label="Zıpla">Zıpla</button>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+
+  // UI elements
+  const startBtn = document.getElementById('startBtn');
+  const center = document.getElementById('center');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const jumpBtn = document.getElementById('jumpBtn');
+
+  // Device pixel ratio handling for crisp graphics
+  function resize() {
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    canvas.width = Math.floor(innerWidth * dpr);
+    canvas.height = Math.floor(innerHeight * dpr);
+    canvas.style.width = innerWidth + 'px';
+    canvas.style.height = innerHeight + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  addEventListener('resize', resize, { passive: true });
+  resize();
+
+  // Game state
+  const state = {
+    running: false,
+    paused: false,
+    over: false,
+    t: 0,
+    speed: 5,
+    gravity: 0.9,
+    jumpVel: -16,
+    scroll: 0,
+    score: 0,
+    best: Number(localStorage.getItem('cep_kosucu_best') || 0),
+    // player
+    px: 80,
+    py: 0,
+    pv: 0,
+    pw: 36,
+    ph: 36,
+    onGround: false,
+    // world
+    groundY: 0,
+    obstacles: [],
+    particles: []
+  };
+  bestEl.textContent = state.best;
+
+  function reset() {
+    state.running = true;
+    state.paused = false;
+    state.over = false;
+    state.t = 0;
+    state.speed = 6;
+    state.scroll = 0;
+    state.score = 0;
+    state.px = Math.max(60, innerWidth * 0.15);
+    state.groundY = Math.floor(innerHeight * 0.78);
+    state.py = state.groundY - state.ph;
+    state.pv = 0;
+    state.onGround = true;
+    state.obstacles = [];
+    state.particles = [];
+    spawnInitial();
+  }
+
+  function spawnInitial() {
+    for (let i=1; i<=5; i++) spawnObstacle(innerWidth + i*260 + Math.random()*120);
+  }
+
+  function spawnObstacle(x) {
+    const type = Math.random() < 0.7 ? 'cactus' : 'spike';
+    const w = type === 'cactus' ? (28 + Math.random()*22) : (22 + Math.random()*18);
+    const h = type === 'cactus' ? (38 + Math.random()*30) : (28 + Math.random()*18);
+    state.obstacles.push({ x, y: state.groundY - h, w, h, type, passed: false });
+  }
+
+  function jump() {
+    if (!state.running || state.paused) return;
+    if (state.onGround) {
+      state.pv = state.jumpVel;
+      state.onGround = false;
+      // puff
+      for (let i=0;i<8;i++) {
+        state.particles.push({x: state.px+state.pw*0.5, y: state.groundY, vx:(Math.random()-0.5)*3, vy:-Math.random()*3-1, life: 20+Math.random()*10});
+      }
+    }
+  }
+
+  // Input
+  addEventListener('keydown', (e) => {
+    if (e.code === 'Space') { e.preventDefault(); jump(); }
+    if (e.key.toLowerCase() === 'p') togglePause();
+  });
+  canvas.addEventListener('pointerdown', (e) => { jump(); });
+  jumpBtn.addEventListener('click', (e) => { jump(); });
+
+  function togglePause() {
+    if (!state.running) return;
+    state.paused = !state.paused;
+    pauseBtn.textContent = state.paused ? '▶︎' : '⏸︎';
+  }
+  pauseBtn.addEventListener('click', () => togglePause());
+
+  startBtn.addEventListener('click', () => {
+    center.classList.add('hide');
+    reset();
+  });
+
+  // Drawing helpers
+  function drawBackground() {
+    // sky gradient already in CSS; draw parallax stars & mountains
+    const w = innerWidth, h = innerHeight;
+    // Stars
+    ctx.globalAlpha = 0.4;
+    for (let i=0;i<40;i++) {
+      const x = (i*97 + state.scroll*0.15) % (w+120) - 60;
+      const y = 40 + (i*53 % Math.max(200, h*0.6));
+      ctx.fillStyle = '#cbd5ff';
+      ctx.fillRect(x, y, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+
+    // Parallax hills
+    function hill(y, scale, alpha) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = '#15172a';
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let x=0; x<=w; x+=6) {
+        const nx = (x + state.scroll*scale) * 0.004;
+        const yy = y + Math.sin(nx)*16 + Math.cos(nx*0.7)*10;
+        ctx.lineTo(x, yy);
+      }
+      ctx.lineTo(w, h); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+    hill(state.groundY-140, 0.2, 0.5);
+    hill(state.groundY-90, 0.4, 0.8);
+  }
+
+  function drawGround() {
+    const w = innerWidth;
+    ctx.fillStyle = '#2a2c46';
+    ctx.fillRect(0, state.groundY, w, 4);
+    // track
+    ctx.fillStyle = '#1a1c30';
+    for (let x = -((state.scroll*2)%40); x < w; x += 40) {
+      ctx.fillRect(x, state.groundY+6, 20, 3);
+    }
+  }
+
+  function drawPlayer() {
+    const x = state.px, y = state.py, w = state.pw, h = state.ph;
+    // body
+    ctx.fillStyle = '#7ad0ff';
+    ctx.fillRect(x, y, w, h);
+    // head
+    ctx.fillStyle = '#a6e0ff';
+    ctx.fillRect(x+6, y-10, w-12, 12);
+    // eye
+    ctx.fillStyle = '#071018';
+    ctx.fillRect(x + w-14, y-6, 6, 6);
+    // legs animation
+    const leg = Math.sin(state.t*0.25) * 6;
+    ctx.fillStyle = '#5bbbf0';
+    ctx.fillRect(x+6, y+h-6, 8, 6);
+    ctx.fillRect(x+w-14, y+h-6, 8, 6);
+    ctx.fillRect(x + (w/2)-4 + leg, y+h, 8, 6);
+  }
+
+  function drawObstacle(o) {
+    ctx.save();
+    if (o.type === 'cactus') {
+      ctx.fillStyle = '#7cff95';
+      ctx.fillRect(o.x, o.y, o.w, o.h);
+      ctx.fillRect(o.x-6, o.y+10, 6, o.h-18);
+      ctx.fillRect(o.x+o.w, o.y+6, 6, o.h-12);
+    } else {
+      ctx.fillStyle = '#ff6b6b';
+      ctx.beginPath();
+      ctx.moveTo(o.x, o.y+o.h);
+      ctx.lineTo(o.x+o.w*0.5, o.y);
+      ctx.lineTo(o.x+o.w, o.y+o.h);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function rectsIntersect(a, b) {
+    return !(a.x + a.w < b.x || a.x > b.x + b.w || a.y + a.h < b.y || a.y > b.y + b.h);
+  }
+
+  function gameOver() {
+    state.over = true;
+    state.running = false;
+    center.classList.remove('hide');
+    const card = document.getElementById('card');
+    card.innerHTML = `
+      <h1>💥 Oyun Bitti</h1>
+      <p>Skorun: <strong>${state.score}</strong></p>
+      <p>Rekor: <strong>${state.best}</strong></p>
+      <button class="btn" id="restartBtn">Tekrar Oyna</button>
+    `;
+    document.getElementById('restartBtn').addEventListener('click', () => {
+      center.classList.add('hide');
+      reset();
+    });
+  }
+
+  // Main loop
+  let last = performance.now();
+  function loop(now) {
+    requestAnimationFrame(loop);
+    const dt = Math.min(32, now - last);
+    last = now;
+    if (!state.running || state.paused) return;
+
+    state.t += dt;
+    state.scroll += state.speed;
+
+    // physics
+    state.pv += state.gravity;
+    state.py += state.pv;
+    if (state.py >= state.groundY - state.ph) {
+      state.py = state.groundY - state.ph;
+      state.pv = 0;
+      state.onGround = true;
+    }
+
+    // obstacles
+    for (const o of state.obstacles) {
+      o.x -= state.speed;
+      if (!o.passed && o.x + o.w < state.px) {
+        o.passed = true;
+        state.score++;
+        scoreEl.textContent = state.score;
+        if (state.score % 5 === 0) state.speed += 0.7;
+      }
+      // collision
+      const a = {x: state.px+4, y: state.py+4, w: state.pw-8, h: state.ph-8};
+      const b = {x: o.x, y: o.y, w: o.w, h: o.h};
+      if (rectsIntersect(a, b)) {
+        if (state.score > state.best) {
+          state.best = state.score;
+          localStorage.setItem('cep_kosucu_best', String(state.best));
+          bestEl.textContent = state.best;
+        }
+        gameOver();
+        return;
+      }
+    }
+    // remove off-screen & spawn new
+    if (state.obstacles.length && state.obstacles[0].x + state.obstacles[0].w < -40) {
+      state.obstacles.shift();
+    }
+    const lastObs = state.obstacles[state.obstacles.length-1];
+    if (!lastObs || lastObs.x < innerWidth - (220 + Math.random()*120)) {
+      spawnObstacle(innerWidth + 60 + Math.random()*100);
+    }
+
+    // particles
+    state.particles = state.particles.filter(p => (p.life-- > 0));
+    for (const p of state.particles) {
+      p.x += p.vx; p.y += p.vy; p.vy += 0.2;
+    }
+
+    // draw
+    ctx.clearRect(0,0,innerWidth,innerHeight);
+    drawBackground();
+    drawGround();
+    for (const o of state.obstacles) drawObstacle(o);
+    // particles
+    ctx.fillStyle = 'rgba(255,255,255,.6)';
+    for (const p of state.particles) ctx.fillRect(p.x, p.y, 2, 2);
+    drawPlayer();
+  }
+  requestAnimationFrame(loop);
+
+  // Start focus for keyboard play on desktop/tablet
+  canvas.addEventListener('click', () => canvas.focus());
+})();
+</script>
+</body>
+</html>
